@@ -1,12 +1,20 @@
 name: Build Stranger Core (macOS + iOS XCFramework)
 
 on:
+  schedule:
+    # Daily check at 04:00 UTC (12:00 CST) for new MetaCubeX/mihomo releases
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       mihomo_version:
-        description: "Mihomo version tag (e.g. v1.19.34)"
-        required: true
-        default: "v1.19.34"
+        description: "Mihomo version tag (leave empty or 'latest' to auto-fetch latest release)"
+        required: false
+        default: "latest"
+      force:
+        description: "Force rebuild even if this release already exists"
+        type: boolean
+        required: false
+        default: false
   push:
     tags:
       - "v*"
@@ -19,22 +27,46 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      should_build: ${{ steps.ver.outputs.should_build }}
     steps:
       - id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ inputs.mihomo_version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${{ github.ref_name }}"
+            FORCE="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.mihomo_version }}" ] && [ "${{ inputs.mihomo_version }}" != "latest" ]; then
+            VERSION="${{ inputs.mihomo_version }}"
+            FORCE="${{ inputs.force }}"
           else
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            VERSION="$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | jq -r '.tag_name')"
+            FORCE="${{ inputs.force || 'false' }}"
+          fi
+
+          if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
+            echo "Failed to resolve upstream mihomo version" >&2
+            exit 1
+          fi
+
+          echo "Resolved mihomo version: ${VERSION} (force=${FORCE})"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [ "$FORCE" != "true" ] && gh release view "$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${VERSION} already exists in ${{ github.repository }}; skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
   build-macos:
     needs: resolve-version
-    runs-on: macos-latest
+    if: needs.resolve-version.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download official macOS mihomo binaries
+      - name: Download & package official macOS mihomo binaries
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
@@ -44,11 +76,8 @@ jobs:
           gunzip -c mihomo-arm64.gz > dist/mihomo-darwin-arm64
           gunzip -c mihomo-amd64.gz > dist/mihomo-darwin-amd64
           chmod +x dist/mihomo-darwin-arm64 dist/mihomo-darwin-amd64
-          lipo -create dist/mihomo-darwin-arm64 dist/mihomo-darwin-amd64 -output dist/mihomo-darwin-universal
-          chmod +x dist/mihomo-darwin-universal
           tar -czf dist/mihomo-darwin-arm64.tar.gz -C dist mihomo-darwin-arm64
           tar -czf dist/mihomo-darwin-amd64.tar.gz -C dist mihomo-darwin-amd64
-          tar -czf dist/mihomo-darwin-universal.tar.gz -C dist mihomo-darwin-universal
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
@@ -57,10 +86,10 @@ jobs:
           path: |
             dist/mihomo-darwin-arm64.tar.gz
             dist/mihomo-darwin-amd64.tar.gz
-            dist/mihomo-darwin-universal.tar.gz
 
   build-ios-xcframework:
     needs: resolve-version
+    if: needs.resolve-version.outputs.should_build == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +136,7 @@ jobs:
 
   release:
     needs: [resolve-version, build-macos, build-ios-xcframework]
+    if: needs.resolve-version.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -127,5 +157,5 @@ jobs:
         run: |
           gh release create "${VERSION}" artifacts/* \
             --title "Stranger Core (${VERSION})" \
-            --notes "Automated build of mihomo ${VERSION} for macOS (arm64 / amd64 / universal) and iOS (LibMihomo.xcframework with device + simulator slices)." \
+            --notes "Automated build of mihomo ${VERSION} for macOS (arm64 / amd64) and iOS (LibMihomo.xcframework with device + simulator slices)." \
             --clobber || gh release upload "${VERSION}" artifacts/* --clobber
