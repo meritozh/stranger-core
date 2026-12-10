@@ -19,9 +19,15 @@ var (
 )
 
 func init() {
-	// Tune Go runtime memory budget for iOS NEPacketTunnelProvider (50 MB ceiling).
-	debug.SetMemoryLimit(36 * 1024 * 1024)
-	debug.SetGCPercent(15)
+	if runtime.GOOS == "ios" {
+		// Tune Go runtime memory budget for iOS NEPacketTunnelProvider (50 MB ceiling).
+		debug.SetMemoryLimit(36 * 1024 * 1024)
+		debug.SetGCPercent(15)
+	} else {
+		// macOS NEPacketTunnelProvider has ample memory for high throughput & large rule-sets.
+		debug.SetMemoryLimit(256 * 1024 * 1024)
+		debug.SetGCPercent(50)
+	}
 }
 
 // Version returns the embedded mihomo core version string.
@@ -29,15 +35,15 @@ func Version() string {
 	return C.Version
 }
 
-// SetHomeDir sets mihomo's working directory (App Group shared container on iOS).
+// SetHomeDir sets mihomo's working directory (App Group shared container on macOS/iOS).
 func SetHomeDir(homeDir string) {
 	if homeDir != "" {
 		C.SetHomeDir(homeDir)
 	}
 }
 
-// Start initializes and starts mihomo with the given YAML config.
-// When tunFd > 0 (iOS NEPacketTunnelProvider utun fd), TUN mode is bound directly to tunFd.
+// Start initializes and starts mihomo inside NEPacketTunnelProvider (macOS & iOS).
+// When tunFd > 0, TUN mode binds directly to the PacketTunnel utun file descriptor.
 func Start(homeDir string, configYaml string, tunFd int, controllerAddr string, secret string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -139,7 +145,6 @@ func TrafficJSON() string {
 }
 
 // ValidateConfig checks whether a YAML configuration parses cleanly.
-// Returns an empty string when valid, or the error message.
 func ValidateConfig(configYaml string) string {
 	if _, err := executor.ParseWithBytes([]byte(configYaml)); err != nil {
 		return err.Error()

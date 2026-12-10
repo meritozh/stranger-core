@@ -1,4 +1,4 @@
-name: Build Stranger Core (macOS + iOS XCFramework)
+name: Build Stranger Core (Apple XCFramework)
 
 on:
   schedule:
@@ -59,35 +59,7 @@ jobs:
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build-macos:
-    needs: resolve-version
-    if: needs.resolve-version.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download & package official macOS mihomo binaries
-        env:
-          VERSION: ${{ needs.resolve-version.outputs.version }}
-        run: |
-          mkdir -p dist
-          curl -fSL "https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/mihomo-darwin-arm64-${VERSION}.gz" -o mihomo-arm64.gz
-          curl -fSL "https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/mihomo-darwin-amd64-v1-${VERSION}.gz" -o mihomo-amd64.gz
-          gunzip -c mihomo-arm64.gz > dist/mihomo-darwin-arm64
-          gunzip -c mihomo-amd64.gz > dist/mihomo-darwin-amd64
-          chmod +x dist/mihomo-darwin-arm64 dist/mihomo-darwin-amd64
-          tar -czf dist/mihomo-darwin-arm64.tar.gz -C dist mihomo-darwin-arm64
-          tar -czf dist/mihomo-darwin-amd64.tar.gz -C dist mihomo-darwin-amd64
-          ls -lh dist/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core
-          path: |
-            dist/mihomo-darwin-arm64.tar.gz
-            dist/mihomo-darwin-amd64.tar.gz
-
-  build-ios-xcframework:
+  build-xcframework:
     needs: resolve-version
     if: needs.resolve-version.outputs.should_build == 'true'
     runs-on: macos-15-intel
@@ -112,7 +84,7 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           gomobile init
 
-      - name: Build LibMihomo.xcframework (iOS device + simulator)
+      - name: Build LibMihomo.xcframework (iOS arm64 + iOS Simulator arm64 + macOS arm64)
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
@@ -120,23 +92,24 @@ jobs:
           mkdir -p dist
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           gomobile bind \
-            -target=ios \
+            -target=ios/arm64,iossimulator/arm64,macos/arm64 \
             -iosversion=15.0 \
             -tags=with_gvisor \
             -trimpath \
             -ldflags="-s -w -X github.com/metacubex/mihomo/constant.Version=${VERSION} -X github.com/metacubex/mihomo/constant.BuildTime=${BUILD_TIME}" \
             -o dist/LibMihomo.xcframework \
             ./bridge
+          ls -la dist/LibMihomo.xcframework
           (cd dist && zip -qry LibMihomo.xcframework.zip LibMihomo.xcframework)
           ls -lh dist/LibMihomo.xcframework.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ios-xcframework
+          name: apple-xcframework
           path: dist/LibMihomo.xcframework.zip
 
   release:
-    needs: [resolve-version, build-macos, build-ios-xcframework]
+    needs: [resolve-version, build-xcframework]
     if: needs.resolve-version.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -162,5 +135,5 @@ jobs:
             gh release create "${VERSION}" artifacts/* \
               --repo "${{ github.repository }}" \
               --title "Stranger Core (${VERSION})" \
-              --notes "Automated build of mihomo ${VERSION} for macOS (arm64 / amd64) and iOS (LibMihomo.xcframework with device + simulator slices)."
+              --notes "Unified Apple Silicon & iOS build of mihomo ${VERSION}: LibMihomo.xcframework (macos-arm64 + ios-arm64 + ios-arm64-simulator)."
           fi
