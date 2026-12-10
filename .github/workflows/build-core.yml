@@ -156,7 +156,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
-          gh release create "${VERSION}" artifacts/* \
-            --title "Stranger Core (${VERSION})" \
-            --notes "Automated build of mihomo ${VERSION} for macOS (arm64 / amd64) and iOS (LibMihomo.xcframework with device + simulator slices)." \
-            --clobber || gh release upload "${VERSION}" artifacts/* --clobber
+          if gh release view "${VERSION}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" artifacts/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "${VERSION}" artifacts/* \
+              --repo "${{ github.repository }}" \
+              --title "Stranger Core (${VERSION})" \
+              --notes "Automated build of mihomo ${VERSION} for macOS (arm64 / amd64) and iOS (LibMihomo.xcframework with device + simulator slices)."
+          fi
