@@ -90,7 +90,7 @@ jobs:
   build-ios-xcframework:
     needs: resolve-version
     if: needs.resolve-version.outputs.should_build == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
