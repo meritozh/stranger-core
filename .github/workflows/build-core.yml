@@ -30,7 +30,7 @@ jobs:
 
   build-macos:
     needs: resolve-version
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +61,7 @@ jobs:
 
   build-ios-xcframework:
     needs: resolve-version
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
